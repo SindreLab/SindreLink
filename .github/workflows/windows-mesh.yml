@@ -120,12 +120,22 @@ jobs:
           $profile = Join-Path $dir 'mesh-profile.json'
           $expected = Get-Content -LiteralPath (Join-Path $dir 'bundle-manifest.json') -Raw | ConvertFrom-Json -AsHashtable
           Add-Content -LiteralPath $profile -Value ' '
-          $PSNativeCommandUseErrorActionPreference = $false
-          $rejection = & $shell -NoLogo -NoProfile -NonInteractive -File $entry -CheckOnly 2>&1 | Out-String
-          if ($LASTEXITCODE -eq 0 -or $rejection -notmatch 'checksum mismatch: mesh-profile\.json') {
-            throw 'The installer did not explicitly reject the modified profile.'
+          $nativeErrors = $PSNativeCommandUseErrorActionPreference
+          try {
+            $PSNativeCommandUseErrorActionPreference = $false
+            $rejection = & $shell -NoLogo -NoProfile -NonInteractive -File $entry -CheckOnly 2>&1 | Out-String
+            if ($LASTEXITCODE -eq 0 -or $rejection -notmatch 'checksum mismatch: mesh-profile\.json') {
+              throw 'The installer did not explicitly reject the modified profile.'
+            }
+          } finally {
+            $PSNativeCommandUseErrorActionPreference = $nativeErrors
           }
+          # Start-Process does not update LASTEXITCODE. Check the restored bundle
+          # with the same shell and require a successful native preflight.
           Expand-Archive -LiteralPath $zip -DestinationPath $dir -Force
+          & $shell -NoLogo -NoProfile -NonInteractive -File $entry -CheckOnly
+          if ($LASTEXITCODE -ne 0) { throw 'Restored PowerShell 5.1 bundle preflight failed.' }
+          Write-Output 'WINDOWS_MESH_PROFILE_REJECTION_AND_RESTORE_VERIFIED'
           $installed = $false
           $root = Join-Path $env:ProgramFiles 'SindreLink'
           $exe = Join-Path $root 'SindreLinkDesktop.exe'
@@ -162,6 +172,7 @@ jobs:
               if (Get-Service -Name Tailscale -ErrorAction SilentlyContinue) { throw 'Test service remained after cleanup.' }
             }
           }
+          Write-Output 'WINDOWS_SINGLE_FILE_SETUP_CLEANUP_VERIFIED'
   loopback-lab:
     runs-on: windows-2025
     timeout-minutes: 18
